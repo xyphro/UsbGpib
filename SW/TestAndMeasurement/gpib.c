@@ -430,12 +430,31 @@ static bool is_timedout(void)
 }
 #define LED(s) {if(s) PORTF |= (1<<5); else PORTF &= ~(1<<5);}
 
+/* Timeout for one command byte during the search, in 10us steps (~200ms).
+   Older instruments (e.g. HP 8642A/B) can hold NRFD for more than a few ms
+   before they accept a command byte. A too short timeout ends in gpib_recover() (IFC)
+   and the instrument is not found, or only found sometimes. */
+#define GPIB_SEARCH_TX_TIMEOUT (20000)
+
+/* returns true if the device addressed with LAG(addr) became an active listener */
+static bool gpib_search_probe(uint8_t addr)
+{
+	timeout_start(GPIB_SEARCH_TX_TIMEOUT);
+	if (gpib_cmd_LAG(addr, is_timedout))
+		return false; /* handshake timed out => bus was reset by gpib_recover() */
+
+	_delay_us(220); /* same ATN release timing as in gpib_tx_quick() */
+	ATN_HIGH; /* make ATN H */
+	_delay_ms(5); /* give slow instruments time to settle as active listener */
+	return (NDAC_STATE == 0) && (ATN_STATE != 0);
+}
+
 uint8_t gpib_search(void)
 {
 	uint8_t addr, foundaddr;
 	
 	s_gpib_transaction_active = true;
-	timeout_start(500);
+	timeout_start(GPIB_SEARCH_TX_TIMEOUT);
 	gpib_tx(0x3F, true, is_timedout); // UNL
 	
 	foundaddr = 255;
@@ -445,12 +464,7 @@ uint8_t gpib_search(void)
 		addr++;
 		if ((addr & 0x1f) != 31)
 		{
-			timeout_start(500);
-			gpib_cmd_LAG(addr, is_timedout);
-			
-			ATN_HIGH; /* make ATN H */
-			_delay_ms(2);
-			if ( (NDAC_STATE == 0) && (ATN_STATE != 0))
+			if (gpib_search_probe(addr))
 			{
 				foundaddr = addr;
 			}
@@ -459,7 +473,7 @@ uint8_t gpib_search(void)
 	}
 	while ( (addr < 63) && (foundaddr == 255));
 	
-	timeout_start(500);
+	timeout_start(GPIB_SEARCH_TX_TIMEOUT);
 	gpib_tx(0x3F, true, is_timedout); // UNL
 
 	
@@ -467,15 +481,11 @@ uint8_t gpib_search(void)
 	if (addr >= 32)
 	{
 		/* address once without SA. If it responds, force it to this primary addressing only! */
-		timeout_start(500);
-		gpib_cmd_LAG(addr & 0x1f, is_timedout);
-		ATN_HIGH; /* make ATN H */
-		_delay_ms(2);
-		if ( (NDAC_STATE == 0) && (ATN_STATE != 0))
+		if (gpib_search_probe(addr & 0x1f))
 		{
 			foundaddr = addr & 0x1f;
 		}
-		timeout_start(500);
+		timeout_start(GPIB_SEARCH_TX_TIMEOUT);
 		gpib_tx(0x3F, true, is_timedout); // UNL
 	}
 	
