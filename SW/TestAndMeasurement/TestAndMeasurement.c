@@ -35,6 +35,25 @@
 #include "miniparser.h"
 
 #define LED(s) {if(s) PORTF |= (1<<5); else PORTF &= ~(1<<5);}
+#define LED2(s) {if(s) PORTF |= (1<<4); else PORTF &= ~(1<<4);}
+
+/* LED2 shows the ATN line state until the adapter is enumerated, afterwards it stays on */
+static bool s_led2_shows_atn = true;
+
+static inline void led2_update(void)
+{
+	if (s_led2_shows_atn)
+		LED2(ATN_STATE);
+}
+
+static void delay_ms_led2(uint16_t ms)
+{
+	while (ms--)
+	{
+		_delay_ms(1);
+		led2_update();
+	}
+}
 
 static inline void TMC_Task(void);
 
@@ -226,6 +245,7 @@ void timeout_start(uint32_t timeout)
 bool is_timedout(void)
 {
 	_delay_us(10);
+	led2_update();
 	if (timeout_val == 0)
 		return true;
 		
@@ -253,14 +273,19 @@ bool findGpibdevice(void)
 	return devicepresent;
 }
 
+#define IDN_MAX_RESPONSE_LENGTH 255 /* give up reading an ID response after this many bytes */
+
 /* returns TRUE, if a string was received over GPIB */
 bool identifyGpibDevice(void)
 {
 	uint8_t c, len, hascomma;
 	bool    eoi, timedout;
 	bool    gotStringViaGPIB;
+	uint8_t rcvcount;
+	bool    lastwascr, stop, overrun;
 	
 	gotStringViaGPIB = true;
+	overrun = false;
 	
 	hascomma = false; /* does the response contain a , character? */
 
@@ -283,10 +308,15 @@ bool identifyGpibDevice(void)
 		timeout_start(100000); /* 1s timeout*/
 		gpib_make_talker(gpib_addr, is_timedout);
 		len = 0;
+		rcvcount = 0;
+		lastwascr = false;
 		do
 		{
 			c = gpib_readdat(&eoi, &timedout, is_timedout);
-			if (len >= TMC_MAX_SERIAL_STRING_LENGTH)
+			rcvcount++;
+			stop = lastwascr || (c == '\n') || (rcvcount == IDN_MAX_RESPONSE_LENGTH); /* stop on LF, one byte after CR or when too long */
+			lastwascr = (c == '\r');
+			if ( (len >= TMC_MAX_SERIAL_STRING_LENGTH) || stop )
 				continue;
 			hascomma = hascomma || (c == ',');
 			if ( (c=='\"') || (c=='*') || (c=='/') || (c=='\\') || (c==':') || (c=='?') || (c==' ') || (c==',') || (c=='&') || (c=='_') ) /* YEP, a comma and amphersand is allowed in USBTMC spec, but R&S SW does not like this... */
@@ -299,7 +329,8 @@ bool identifyGpibDevice(void)
 			suppress_character = false;
 			prev_c = c;
 		}
-		while ((!timedout) && (!eoi) && (c != '\n')); /* stop on LF too */
+		while ((!timedout) && (!eoi) && (!stop));
+		overrun = (rcvcount == IDN_MAX_RESPONSE_LENGTH) && (!eoi) && (c != '\n'); /* instrument sends something, but not an ID */
 		/* strip away spaces at end */
 		while ((tmc_serial_string.UnicodeString[len-1] == '_') && (len > 1))
 			len--;
@@ -307,7 +338,7 @@ bool identifyGpibDevice(void)
 		
 		gpib_untalk_unlisten(is_timedout);
 		
-		if ( (timeout_val == 0) || (len==0) ) /* no response to *IDN? string*/
+		if ( !overrun && ((timeout_val == 0) || (len==0)) ) /* no response to *IDN? string*/
 		{ /* so try out ID? query */
 			timeout_start(100000); /* 1s timeout*/
 			gpib_make_listener(gpib_addr, is_timedout);
@@ -321,9 +352,11 @@ bool identifyGpibDevice(void)
 				timeout_start(100000); /* 1s timeout*/
 				gpib_make_talker(gpib_addr, is_timedout);
 				len = 0;
+				rcvcount = 0;
 				do
 				{
 					c = gpib_readdat(&eoi, &timedout, is_timedout);
+					rcvcount++;
 					if (len >= TMC_MAX_SERIAL_STRING_LENGTH)
 						continue;
 					hascomma = hascomma || (c == ',');
@@ -332,7 +365,8 @@ bool identifyGpibDevice(void)
 					if ( (c >=32) && (c <=126) )
 						tmc_serial_string.UnicodeString[len++] = cpu_to_le16(c);
 				}
-				while ((!timedout) && (!eoi) && (c != '\r') && (c != '\n'));
+				while ((!timedout) && (!eoi) && (c != '\r') && (c != '\n') && (rcvcount != IDN_MAX_RESPONSE_LENGTH));
+				overrun = (rcvcount == IDN_MAX_RESPONSE_LENGTH) && (!eoi) && (c != '\r') && (c != '\n');
 				/* strip away spaces at end */
 				while ((tmc_serial_string.UnicodeString[len-1] == '_') && (len > 1))
 					len--;
@@ -352,7 +386,13 @@ bool identifyGpibDevice(void)
 			}
 		
 		
-		if ((timeout_val == 0) || (len == 0)  || (!hascomma) ) /* timeout happened or length is 0 => build a serial number based on GPIB address */
+		if (overrun)
+		{ /* remove the unread rest of the message from the instrument */
+			timeout_start(50000); /* 0.5s timeout*/
+			gpib_sdc(gpib_addr, is_timedout);
+		}
+		
+		if ((timeout_val == 0) || (len == 0)  || (!hascomma) || overrun ) /* timeout happened or length is 0 => build a serial number based on GPIB address */
 		{
 			TMC_SetInternalSerial(true);
 			gotStringViaGPIB = false;
@@ -470,9 +510,9 @@ int main(void)
 	
 	while (!gpib_is_connected())
 	{
-		_delay_ms(250);
+		delay_ms_led2(250);
 		LED(1);
-		_delay_ms(250);
+		delay_ms_led2(250);
 		LED(0);
 		check_bootloaderEntry();
 	}
@@ -488,7 +528,7 @@ int main(void)
 			seconds = 30;
 		for (uint8_t i=0; i<seconds; i++)
 		{
-			Delay_MS(1000);
+			delay_ms_led2(1000);
 		}
 	}
 	
@@ -496,9 +536,9 @@ int main(void)
 #ifndef SPEEDTEST_DUMMY_DEVICE
 	while (!findGpibdevice())
 	{
-		_delay_ms(100);
+		delay_ms_led2(100);
 		LED(1);
-		_delay_ms(1000);
+		delay_ms_led2(1000);
 		LED(0);
 		if (!gpib_is_connected()) /* we want to reset here if the device is unplugged */
 		{
@@ -579,6 +619,7 @@ int main(void)
 	for (;;)
 	{
 		TMC_Task(); // this task is 9.42us active when nothing is triggered, the rest takes 3.3us
+		led2_update();
 		check_bootloaderEntry();
 		
 		if (s_pulse_indicator > 0) // asynchronous handling of pulse indicator request LED flashing
@@ -599,6 +640,7 @@ int main(void)
 		if (!gpib_is_connected()) /* check, if gpib is disconnected */
 		{ /* when we get here, reset the MCU and disconnect from USB ! It will reconnect once plugged in to GPIB again */
 			LED(0);
+			LED2(0);
 			USB_Detach();
 			_delay_ms(500);
 			wdt_enable(WDTO_250MS);	
@@ -631,6 +673,9 @@ void SetupHardware(void)
 	/* LED to output and turn on */
 	DDRF |= (1<<5);
 	LED(1);
+	/* LED2 to output and off */
+	LED2(0);
+	DDRF |= (1<<4);
 	
 }
 
@@ -661,6 +706,10 @@ void EVENT_USB_Device_ConfigurationChanged(void)
 	ConfigSuccess &= Endpoint_ConfigureEndpoint(TMC_NOTIFICATION_EPADDR, EP_TYPE_INTERRUPT, TMC_NOTIFICATION_EPSIZE, 1);
 	ConfigSuccess &= Endpoint_ConfigureEndpoint(TMC_IN_EPADDR,  EP_TYPE_BULK, TMC_IO_EPSIZE, 2 );
 	ConfigSuccess &= Endpoint_ConfigureEndpoint(TMC_OUT_EPADDR, EP_TYPE_BULK, TMC_IO_EPSIZE, 2 );
+
+	/* enumerated: LED2 stays on from now on */
+	s_led2_shows_atn = false;
+	LED2(1);
 }
 
 void TMC_resetstates(void);
@@ -1278,6 +1327,7 @@ static inline void TMC_Task(void)
 					Endpoint_ClearOUT();					
 					break;
 				case TMC_MESSAGEID_DEV_DEP_MSG_OUT:
+					TMC_InLastMessageComplete = true; /* Fix issue where a previous partial read suppresses device addressing */
 					s_remaining_bytes_receive = MessageHeader.TransferSize;
 					
 					curlen = MIN(TMC_IO_EPSIZE-sizeof(TMC_MessageHeader_t), MessageHeader.TransferSize);

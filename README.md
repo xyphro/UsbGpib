@@ -20,6 +20,8 @@
 
 For detailed visibility look under the Latest update link above!
 
+[24th Dec 2026]: **Firmware V2.6** is out. It fixes a timeout which happend when the previous answer of the instrument was not read completely. The second LED has now a function too. Details are in [Latest updates](Updates.md).
+
 [15th Nov 2026]: **Firmware V2.5** is out. It is a bugfix release, the details are in [Latest updates](Updates.md). Thanks to Andreas Tobler, who found and fixed most of the issues!
 
 [15th Nov 2026]: Rick Fischer made a web front panel for the HP 6033A power supply, see [Projects made with UsbGpib](#projects-made-with-usbgpib).
@@ -191,7 +193,7 @@ At the time of publication LUFA 170418 release was used, with GCC as compiler.
 
 Note: The Software is compatible with any HW revision in this repository. For REV 1 and REV 2 hardware you don't need different SW images.
 
-The current firmware version is V2.5.
+The current firmware version is V2.6.
 
 ## Tests
 
@@ -236,6 +238,8 @@ The LED indicates different states:
 LED blinking: The USBGPIB converter is connected to a measurement instrument, it is powered off or its GPIB port is disabled. In this state, the device is also not connected to USB and will not show up in the device manager or lsusb.
 LED on: The device is connected to a measurement device and GPIB communication possible. It is also accessible over USB
 LED off: The device is not connected over USB, or the PC powered off :-)
+
+Since Firmware version V2.6 also the second LED is used: Until the adapter is enumerated on USB it shows the level of the ATN line, afterwards it stays on. When the instrument gets disconnected it turns off.
 
 ## Controlling GPIB devices
 <img src="https://raw.githubusercontent.com/xyphro/UsbGpib/master/pictures/towerOfGpib.jpg" width="30%" align="right"/>

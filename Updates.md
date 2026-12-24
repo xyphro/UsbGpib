@@ -3,6 +3,17 @@ This new file will in future contain all updates. The latest updates are always 
 
 # Recent Updates
 
+## 24th Dec 2026
+
+A small christmas present: Firmware V2.6 is available in SW/binaries.
+
+- Fixed: When only a part of an answer was read and then the next command was sent, the read after it ended in a timeout. The adapter thought it is still in the middle of the old answer and did not adress the instrument as talker again. A user found this with a Keithley 196, where the software read the 31 byte status word but not the CR/LF behind it. Reading a long answer in several pieces works like before.
+- Fixed: AutoID does not read endless anymore when an instrument sends something, but never ends its answer. It gives up after 255 bytes, clears the instrument and uses the serial number based on the GPIB address.
+- Improved: AutoID can now also handle *IDN? answers which end with CR only.
+- New: The second LED was unused until now. It shows the level of the ATN line. This helps to find out remotely what is going on, if an adapter does not show up on the PC. This helped in debugging a use issue which turned out to be a GPIB instrument with broken GPIB port as the ATN line was not biased to a HIGH level.
+
+If you update, "!ver?" should return V2.6 afterwards.
+
 ## 15th Nov 2026
 
 Firmware V2.5 is available in SW/binaries.
